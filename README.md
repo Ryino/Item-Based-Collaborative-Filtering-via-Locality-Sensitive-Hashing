@@ -1,102 +1,146 @@
-# DS8001: Scalability and Performance Analysis of Item-Based Collaborative Filtering via Locality-Sensitive Hashing
+# Scalability and Performance Analysis of Item-Based Collaborative Filtering via Locality-Sensitive Hashing
 
-## Project Overview
-This repository implements and benchmarks a sub-quadratic **Item-Based Collaborative Filtering (IBCF)** pipeline accelerated via **MinHash** and **Locality-Sensitive Hashing (LSH)** banding. Building upon [Sarwar et al. (2001)](https://dl.acm.org/doi/10.1145/371920.372071) and [Leskovec et al. (2020)](http://www.mmds.org/), the system avoids the $O(|I|^2 \cdot |U|)$ all-pairs similarity bottleneck by pruning low-overlap item pairs prior to similarity evaluation.
+DS8001 — Design of Algorithms and Programming for Massive Data
+Rayyan Hassan (501446611) · Ayomide Babalola (501464216)
 
-### Key Empirical Highlights
-- **Search Space Pruning:** Achieves **99.91% candidate pair reduction** on MovieLens 100K ($1,221$ evaluated pairs out of $1,413,721$) and **99.99% reduction** on MovieLens 1M ($548$ pairs out of $6,865,365$) at $h=256, b=32$ ($r=8$).
-- **Peak Memory Scaling:** Reduces peak RAM by **7.71×** on MovieLens 100K ($46.02\text{ MB} \rightarrow 5.97\text{ MB}$) and **17.74×** on MovieLens 1M ($448.39\text{ MB} \rightarrow 25.28\text{ MB}$).
-- **Online Query Latency:** Cuts per-user Top-$N$ recommendation query latency by **2.97×** ($41.88\text{ ms/user} \rightarrow 14.09\text{ ms/user}$).
-- **Top-$N$ Ranking Gains:** More than doubles Top-10 ranking quality over exact dense similarity ($\text{Precision@10} = 0.1260$ vs. $0.0600$; $\text{Recall@10} = 0.0491$ vs. $0.0170$; $\text{MAP@10} = 0.0716$ vs. $0.0234$) and holds consistently across **5-fold cross-validation** and **5 independent random seeds**.
-
----
-
-## Repository Structure
-```text
-ds8001-lsh-recommender/
-│
-├── data/                                   # Auto-downloaded MovieLens 100K & 1M datasets
-├── figures/                                # Generated high-DPI plots & JSON benchmark log
-│   ├── fig1_search_reduction_vs_recall.png
-│   ├── fig2_lsh_time_memory_scaling.png
-│   ├── fig3_mae_vs_neighborhood_k.png
-│   ├── fig4_multiseed_stability.png
-│   ├── fig5_dataset_scaling_100k_vs_1m.png
-│   └── benchmark_summary.json
-│
-├── src/                                    # Custom algorithmic implementations
-│   ├── __init__.py
-│   ├── data_loader.py                      # MovieLens 100K & 1M loader, 80/20 & 5-fold CV splits
-│   ├── similarity.py                       # Vectorized Cosine, Adjusted Cosine, & Pearson metrics
-│   ├── lsh.py                              # Universal MinHash signatures & LSH band bucketing
-│   ├── recommender.py                      # Top-k neighborhood rating & Top-N ranking engine
-│   ├── metrics.py                          # MAE, RMSE, Precision@N, Recall@N, MAP@N evaluators
-│   └── plots.py                            # Sweep runners, multi-seed, CV, & Matplotlib figures
-│
-├── baselines/                              # External reference library wrappers
-│   ├── __init__.py
-│   ├── exact_knn.py                        # Brute-force Cosine k-NN via scikit-learn
-│   └── surprise_baseline.py                # Item-based KNNBasic via scikit-surprise
-│
-├── main.py                                 # End-to-end CLI benchmark & figure orchestrator
-├── README.md                               # Setup, execution, and attribution documentation
-└── requirements.txt                        # Python package dependencies
-```
+This folder contains the Python code, raw results and figures behind the project report
+(`ds8001_project_report.docx`). The code implements item-based collaborative filtering with exact
+similarity (cosine, adjusted cosine, Pearson) and with MinHash/LSH candidate generation, and runs every
+experiment reported in Sections 5.1–5.9 of the report.
 
 ---
 
-## Setup & Installation
+## 1. Requirements
 
-### Requirements
-- Python 3.11+
-- Core packages: `numpy`, `scipy`, `scikit-learn`, `pandas`, `matplotlib`
-- Optional baseline package: `scikit-surprise` (if C++ build tools are unavailable on Windows/Python 3.11+, `main.py` automatically catches `ImportError` and continues with the `scikit-learn` exact $k$-NN baseline)
+- Python 3.10 or newer (results were produced with Python 3.13.18)
+- The packages in `requirements.txt`:
 
 ```bash
-# 1. Create and activate a virtual environment
-python -m venv venv
-source venv/bin/activate        # On Windows: venv\Scripts\activate
-
-# 2. Install core dependencies
-pip install numpy scipy scikit-learn pandas matplotlib
-
-# 3. (Optional) Install scikit-surprise for additional baseline validation
-pip install scikit-surprise
+pip install -r requirements.txt
 ```
 
----
+| Package | Version used for the report |
+| --- | --- |
+| numpy | 2.5.3 |
+| scipy | 1.18.1 |
+| scikit-learn | 1.9.1 |
+| pandas | 3.0.5 |
+| matplotlib | 3.11.2 |
+| scikit-surprise | optional; not installed for the reported run (the Surprise baseline is skipped automatically when it is missing) |
 
-## Running the Benchmark Suite
+Hardware used: Intel Xeon @ 2.10 GHz (2 virtual CPUs), 7 GB RAM, Linux. The full benchmark needs
+about 2 GB of free memory.
 
-Execute the full 8-stage experimental pipeline (auto-downloads MovieLens 100K and MovieLens 1M into `./data/` and saves all 5 figures plus `benchmark_summary.json` into `./figures/`):
+## 2. Data
+
+- **MovieLens 100K** is included in `data/ml-100k/`.
+- **MovieLens 1M** is downloaded automatically from GroupLens
+  (https://files.grouplens.org/datasets/movielens/ml-1m.zip) into `data/ml-1m/` the first time it is
+  needed. To work offline, place `ratings.dat` in `data/ml-1m/` yourself. Expected counts:
+  1,000,209 ratings, 6,040 users, 3,706 movies.
+- **Synthetic catalogues** (2,000–16,000 items) are generated by `synthetic_catalogue()` in
+  `src/experiments.py` with a fixed seed; nothing needs downloading.
+
+## 3. Reproducing the experiments
+
+Run every command from this folder.
 
 ```bash
-python main.py
+python -m tests.test_core     # step 1: correctness checks (~10 s); should end with "ALL CHECKS PASSED"
+python main.py                # step 2: every experiment (~16 min on 2 cores) -> results/ and figures/
+python paired_tests.py        # step 3: paired t-tests across folds (Section 5.5)
+python demo.py --user 14      # optional: 1-second end-to-end demonstration with movie titles
 ```
 
-### Optional CLI Flags
-| Flag | Default | Description |
-| :--- | :--- | :--- |
-| `--sample-users <int>` | `100` | Number of randomly sampled active test users evaluated per split |
-| `--output-dir <path>` | `./figures` | Directory where PNG figures and `benchmark_summary.json` are saved |
-| `--skip-plots` | `False` | Skips the 12-configuration $(h, b)$ hyperparameter sweep (`fig1` & `fig2`) |
-| `--skip-1m` | `False` | Skips downloading/benchmarking MovieLens 1M (`fig5`) for fast offline runs |
+Useful variants of `main.py`:
 
-Example fast run on MovieLens 100K only:
-```bash
-python main.py --skip-1m --sample-users 100
+| Command | What it does |
+| --- | --- |
+| `python main.py --skip-1m` | everything except MovieLens 1M (no download needed) |
+| `python main.py --quick` | skips the k sweep and the 16,000-item synthetic catalogue (~8 min) |
+| `python main.py --figures-only` | redraws all figures from the saved `results/benchmark_summary.json` |
+
+`main.py` prints a summary of each step and writes every number to
+`results/benchmark_summary.json` and every figure to `figures/` (PNG and PDF).
+
+### Where each table and figure in the report comes from
+
+| Report item | `main.py` step | Key in `benchmark_summary.json` | Figure file |
+| --- | --- | --- | --- |
+| Table 3 (datasets) | start, 7 | `dataset_100k`, `dataset_1m` | – |
+| Figure 2 (S-curve) | 2 | `scurve` | `fig_scurve.png` |
+| Figure 3 (Jaccard distribution) | 2 | `jaccard` | `fig_jaccard_distribution.png` |
+| Figure 4 (neighbour recall) | 2 | `lsh_grid` | `fig_neighbour_recall.png` |
+| Figure 5 (MAE and coverage) | 3 | `cv` | `fig_mae_tradeoff.png` |
+| Table 5, Figure 6 (k sweep) | 5 | `k_sweep` | `fig_mae_vs_k.png` |
+| Table 6, Figure 7 (similarity measures) | 4 | `similarity_comparison` | `fig_similarity_comparison.png` |
+| Table 7, Figure 8 (top-N) | 3, 4 | `cv`, `similarity_comparison` | `fig_ranking_rule.png` |
+| Paired t-tests (Section 5.5) | 3 | `cv_per_fold` (run `paired_tests.py`) | – |
+| Table 8, Figure 9 (build cost) | 1, 7 | `build_cost_100k`, `build_cost_1m` | `fig_build_cost.png` |
+| Table 9 (MovieLens 1M quality) | 7 | `quality_1m` | – |
+| Table 10, Figure 10 (synthetic scaling) | 8 | `synthetic_scaling` | `fig_scaling.png` |
+| Table 11 (seed stability) | 6 | `multiseed` | – |
+| Table 12 (full grid, Appendix A) | 2, 3 | `lsh_grid`, `cv` | – |
+
+Quality metrics (MAE, precision, recall, coverage, candidate counts) are deterministic given the
+seeds and should reproduce exactly. Times and memory depend on the machine.
+
+### Randomness
+
+| What | Seed |
+| --- | --- |
+| 80/20 train/test split | 42 (NumPy `default_rng`) |
+| 5-fold cross-validation | 42 (scikit-learn `KFold`, shuffled) |
+| LSH hash functions | 42 by default; seeds 42, 100, 2026, 7, 99 for the retrieval and stability studies |
+| Synthetic catalogues | 0 |
+
+## 4. Code layout
+
+```
+├── main.py                    # runs every experiment -> results/benchmark_summary.json + figures/
+├── paired_tests.py            # paired t-tests across folds
+├── demo.py                    # end-to-end demonstration with movie titles
+├── requirements.txt
+├── src/
+│   ├── data_loader.py         # MovieLens 100K / 1M loading, 80/20 split, 5-fold KFold
+│   ├── similarity.py          # exact engines: dense (BLAS) and sparse-product versions
+│   ├── lsh.py                 # MinHash signatures, LSH banding, similarity on candidates only
+│   ├── recommender.py         # top-k predictor; ranking = "rating" or "similarity_sum"
+│   ├── evaluation.py          # MAE/RMSE/coverage, Precision/Recall/MAP@N, query latency
+│   ├── metrics.py             # metric definitions
+│   ├── experiments.py         # all experiments (one function per experiment)
+│   └── figures.py             # all figures
+├── baselines/
+│   ├── exact_knn.py           # scikit-learn exact cosine k-NN
+│   ├── surprise_baseline.py   # scikit-surprise KNNBasic (skipped if not installed)
+│   └── popularity.py          # most-rated-unseen-items baseline
+├── tests/
+│   ├── test_core.py           # correctness checks
+│   └── reference_original.py  # first version of lsh.py / recommender.py, used by the tests
+├── data/ml-100k/              # MovieLens 100K
+├── results/benchmark_summary.json
+└── figures/
 ```
 
----
+### Main components
 
-## Experimental Modules Executed by `main.py`
-1. **Offline Build vs. Online Query Latency & Baselines:** Compares custom Exact Adjusted Cosine, `scikit-learn` `NearestNeighbors`, and `scikit-surprise` `KNNBasic` ($k=20$).
-2. **Similarity Metric Comparison:** Evaluates Uncentered Cosine, Adjusted Cosine, and Pearson Correlation in both Exact and LSH ($h=256, b=32$) modes.
-3. **Multi-Cutoff Top-$N$ Ranking:** Evaluates $\text{Precision@}N$, $\text{Recall@}N$, and $\text{MAP@}N$ across $N \in \{5, 10, 20\}$ alongside online query latency ($\text{ms/user}$).
-4. **5-Fold Cross-Validation:** Evaluates generalization stability across 5 stratified/shuffled folds (`KFold(n_splits=5, shuffle=True, random_state=42)`).
-5. **Multi-Seed Randomized LSH Stability:** Quantifies variance ($\text{Mean} \pm 1\text{ SD}$) across 5 independent random seeds (`[42, 100, 2026, 7, 99]`) and saves `fig4_multiseed_stability.png`.
-6. **Sarwar et al. (2001) Neighborhood Sweep:** Evaluates MAE, RMSE, and direct neighbor coverage across $k \in \{5, 10, 20, 30, 50\}$ and saves `fig3_mae_vs_neighborhood_k.png`.
-7. **12-Configuration LSH Grid Sweep:** Sweeps $h \in \{32, 64, 128, 256\}$ and $b \in \{8, 16, 32, 64\}$ ($r = h/b \in \{2, 4, 8, 16\}$) and saves `fig1_search_reduction_vs_recall.png` and `fig2_lsh_time_memory_scaling.png`.
-8. **Dataset Scaling Benchmark (100K vs. 1M):** Measures memory and build-time scaling from $1.41\text{M}$ pairs (MovieLens 100K) to $6.87\text{M}$ pairs (MovieLens 1M) and saves `fig5_dataset_scaling_100k_vs_1m.png`.
+| File | What it implements |
+| --- | --- |
+| `src/similarity.py` | `CustomItemSimilarity`: exact cosine, adjusted cosine (user-mean centred) and Pearson (item-mean centred), each as a dense BLAS product (O(\|U\|·\|I\|²)) and as a sparse product (O(Σ d_u² + \|I\|²)). |
+| `src/lsh.py` | `MinHashLSHIndexer`: MinHash signatures with h(x) = (ax + b) mod (10⁹+7), computed for all items with one vectorised reduction; banding into b bands of r rows; `candidate_similarity` computes similarities only for candidate pairs; `build_similarity` runs the whole pipeline without forming the \|I\|×\|I\| matrix. Items with no training ratings are excluded from banding. |
+| `src/recommender.py` | `ItemBasedCFRecommender`: weighted-sum prediction from the k most similar rated items (Sarwar et al., 2001); top-N by predicted rating or by summed similarity (Deshpande & Karypis, 2004). |
+| `src/evaluation.py` | Evaluates every user with test ratings under both ranking rules in one pass. |
+| `tests/test_core.py` | Checks that signatures equal the original loop implementation, candidates equal the original banding minus the spurious empty-item pairs, candidate-only similarities equal the exact engines, the sparse engine equals the dense one, the vectorised ranker reproduces the original, and measured candidate rates follow the S-curve. |
 
----# Item-Based-Collaborative-Filtering-via-Locality-Sensitive-Hashing
+## 5. Using the code directly
+
+```python
+from src.data_loader import MovieLensDataLoader
+from src.lsh import MinHashLSHIndexer
+from src.recommender import ItemBasedCFRecommender
+
+R_train, R_test, n_users, n_items = MovieLensDataLoader().load_user_item_matrix(0.2, 42, "100k")
+S, pairs = MinHashLSHIndexer(num_hashes=256, num_bands=64, seed=42).build_similarity(R_train)
+rec = ItemBasedCFRecommender(k_neighbors=20, ranking="similarity_sum").fit(S)
+print(rec.recommend_top_n(R_train.toarray()[13], top_n=10))   # user 14
+```
