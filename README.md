@@ -12,7 +12,7 @@ experiment reported in Sections 5.1–5.9 of the report.
 
 ## 1. Requirements
 
-- Python 3.10 or newer (results were produced with Python 3.13.18)
+- Python 3.11 or newer (results were produced with Python 3.13.18)
 - The packages in `requirements.txt`:
 
 ```bash
@@ -26,7 +26,7 @@ pip install -r requirements.txt
 | scikit-learn | 1.9.1 |
 | pandas | 3.0.5 |
 | matplotlib | 3.11.2 |
-| scikit-surprise | optional; not installed for the reported run (the Surprise baseline is skipped automatically when it is missing) |
+| scikit-surprise | optional, not in `requirements.txt` (it needs a C compiler and does not build on every platform). Install it with `pip install scikit-surprise` to add the Surprise baseline; when it is missing the baseline is skipped automatically. Not installed for the reported run. |
 
 Hardware used: Intel Xeon @ 2.10 GHz (2 virtual CPUs), 7 GB RAM, Linux. The full benchmark needs
 about 2 GB of free memory.
